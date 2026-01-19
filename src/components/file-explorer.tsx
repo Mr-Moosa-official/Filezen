@@ -21,6 +21,9 @@ import {
   FileVideo,
   FileArchive,
   FileAudio,
+  List,
+  LayoutGrid,
+  ArrowUpDown,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -62,38 +65,53 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
 import { FileZenLogo } from './file-zen-logo'
 import { getSuggestions } from '@/app/actions'
 import { Progress } from './ui/progress'
 import { Label } from './ui/label'
+import { cn } from '@/lib/utils'
 
-const getFileIcon = (fileName: string) => {
+const getFileIcon = (fileName: string, className = 'h-8 w-8') => {
   const extension = fileName.split('.').pop()?.toLowerCase()
   switch (extension) {
     case 'pdf':
-      return <FileText className="size-8 text-red-500" />
+      return <FileText className={cn('text-red-500', className)} />
     case 'docx':
     case 'doc':
-      return <FileText className="size-8 text-blue-500" />
+      return <FileText className={cn('text-blue-500', className)} />
+    case 'xlsx':
+    case 'csv':
+      return <FileText className={cn('text-green-500', className)} />
     case 'md':
-      return <FileText className="size-8 text-gray-500" />
+    case 'txt':
+      return <FileText className={cn('text-gray-500', className)} />
     case 'jpg':
     case 'jpeg':
     case 'png':
     case 'gif':
-      return <FileImage className="size-8 text-purple-500" />
+    case 'svg':
+      return <FileImage className={cn('text-purple-500', className)} />
     case 'mp4':
     case 'mov':
-      return <FileVideo className="size-8 text-orange-500" />
+      return <FileVideo className={cn('text-orange-500', className)} />
     case 'mp3':
     case 'wav':
-      return <FileAudio className="size-8 text-yellow-500" />
+      return <FileAudio className={cn('text-yellow-500', className)} />
     case 'zip':
     case 'rar':
-      return <FileArchive className="size-8 text-amber-700" />
+    case 'dmg':
+      return <FileArchive className={cn('text-amber-700', className)} />
     default:
-      return <File className="size-8 text-gray-400" />
+      return <File className={cn('text-gray-400', className)} />
   }
 }
 
@@ -109,6 +127,11 @@ export function FileExplorer() {
   const [newName, setNewName] = useState('')
   const [uploadProgress, setUploadProgress] = useState(0)
   const [isUploading, setIsUploading] = useState(false)
+  const [view, setView] = useState<'grid' | 'list'>('grid')
+  const [sortConfig, setSortConfig] = useState<{
+    key: keyof FileSystemItem
+    direction: 'asc' | 'desc'
+  } | null>({ key: 'name', direction: 'asc' })
 
   const { toast } = useToast()
 
@@ -188,6 +211,7 @@ export function FileExplorer() {
       name: newName.trim(),
       type: 'folder',
       parentId: currentFolderId,
+      modifiedAt: new Date().toISOString().split('T')[0],
     }
     setItems(currentItems => [...currentItems, newFolder])
     toast({
@@ -321,54 +345,171 @@ export function FileExplorer() {
     )
   }
 
-  const FileSystemGridItem = ({ item }: { item: FileSystemItem }) => {
-    const isFolder = item.type === 'folder'
-
-    return (
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Card
-            className="group cursor-pointer overflow-hidden transition-all hover:shadow-md hover:-translate-y-1"
-            onDoubleClick={() => isFolder && handleNavigate(item.id)}
-          >
-            <CardHeader className="p-4 flex items-center justify-center">
-              {isFolder ? (
-                <Folder className="size-8 text-primary" />
-              ) : (
-                getFileIcon(item.name)
-              )}
-            </CardHeader>
-            <CardContent className="p-2 pt-0 text-center">
-              <p className="text-sm font-medium truncate">{item.name}</p>
-            </CardContent>
-            <CardFooter className="p-2 pt-0 text-xs text-muted-foreground">
-              {item.size && <p>{item.size}</p>}
-            </CardFooter>
-            <div className="absolute top-2 right-2">
-              <MoreVertical className="size-4 opacity-0 transition-opacity group-hover:opacity-100" />
-            </div>
-          </Card>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          {!isFolder && (
-            <DropdownMenuItem onClick={() => handleDownload(item)}>
-              <Download className="mr-2" /> Download
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuItem onClick={() => openRenameDialog(item)}>
-            <Edit className="mr-2" /> Rename
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            className="text-destructive"
-            onClick={() => openDeleteDialog(item)}
-          >
-            <Trash2 className="mr-2" /> Delete
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    )
+  const sizeToBytes = (sizeStr?: string) => {
+    if (!sizeStr) return 0
+    const [value, unit] = sizeStr.split(' ')
+    const num = parseFloat(value)
+    if (isNaN(num)) return 0
+    switch (unit?.toUpperCase()) {
+      case 'GB':
+        return num * 1024 * 1024 * 1024
+      case 'MB':
+        return num * 1024 * 1024
+      case 'KB':
+        return num * 1024
+      default:
+        return num
+    }
   }
+
+  const sortedItems = useMemo(() => {
+    const folders = currentItems.filter(i => i.type === 'folder')
+    const files = currentItems.filter(i => i.type !== 'folder')
+
+    const sortFn = (a: FileSystemItem, b: FileSystemItem) => {
+      if (!sortConfig) return 0
+      const { key, direction } = sortConfig
+
+      let aVal = a[key as keyof FileSystemItem]
+      let bVal = b[key as keyof FileSystemItem]
+
+      if (key === 'size') {
+        aVal = sizeToBytes(a.size)
+        bVal = sizeToBytes(b.size)
+      }
+      
+      if (aVal === undefined || aVal === null) return 1
+      if (bVal === undefined || bVal === null) return -1
+      
+      if (aVal < bVal) {
+        return direction === 'asc' ? -1 : 1
+      }
+      if (aVal > bVal) {
+        return direction === 'asc' ? 1 : -1
+      }
+      return 0
+    }
+
+    folders.sort(sortFn)
+    files.sort(sortFn)
+
+    return [...folders, ...files]
+  }, [currentItems, sortConfig])
+  
+  const requestSort = (key: keyof FileSystemItem) => {
+    let direction: 'asc' | 'desc' = 'asc'
+    if (sortConfig && sortConfig.key === key && sortConfig.direction === 'asc') {
+      direction = 'desc'
+    }
+    setSortConfig({ key, direction })
+  }
+
+  const ItemMenuContent = ({ item }: { item: FileSystemItem }) => (
+    <DropdownMenuContent align="end">
+      {item.type === 'file' && (
+        <DropdownMenuItem onClick={() => handleDownload(item)}>
+          <Download className="mr-2" /> Download
+        </DropdownMenuItem>
+      )}
+      <DropdownMenuItem onClick={() => openRenameDialog(item)}>
+        <Edit className="mr-2" /> Rename
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem
+        className="text-destructive"
+        onClick={() => openDeleteDialog(item)}
+      >
+        <Trash2 className="mr-2" /> Delete
+      </DropdownMenuItem>
+    </DropdownMenuContent>
+  )
+
+  const GridView = () => (
+    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-4">
+      {sortedItems.map(item => (
+        <DropdownMenu key={item.id}>
+          <DropdownMenuTrigger asChild>
+            <Card
+              className="group cursor-pointer overflow-hidden transition-all hover:shadow-md hover:-translate-y-1"
+              onDoubleClick={() =>
+                item.type === 'folder' && handleNavigate(item.id)
+              }
+            >
+              <CardHeader className="p-4 flex items-center justify-center">
+                {item.type === 'folder' ? (
+                  <Folder className="size-8 text-primary" />
+                ) : (
+                  getFileIcon(item.name, 'h-8 w-8')
+                )}
+              </CardHeader>
+              <CardContent className="p-2 pt-0 text-center">
+                <p className="text-sm font-medium truncate">{item.name}</p>
+              </CardContent>
+              <CardFooter className="p-2 pt-0 text-xs text-muted-foreground justify-center">
+                {item.size && <p>{item.size}</p>}
+              </CardFooter>
+              <div className="absolute top-2 right-2">
+                <MoreVertical className="size-4 opacity-0 transition-opacity group-hover:opacity-100" />
+              </div>
+            </Card>
+          </DropdownMenuTrigger>
+          <ItemMenuContent item={item} />
+        </DropdownMenu>
+      ))}
+    </div>
+  )
+  
+  const ListView = () => (
+     <Card>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>
+              <Button variant="ghost" className="pl-0" onClick={() => requestSort('name')}>
+                Name <ArrowUpDown className="ml-2 h-4 w-4" />
+              </Button>
+            </TableHead>
+            <TableHead>
+               <Button variant="ghost" onClick={() => requestSort('modifiedAt')}>
+                Date Modified <ArrowUpDown className="ml-2 h-4 w-4" />
+               </Button>
+            </TableHead>
+            <TableHead>
+               <Button variant="ghost" onClick={() => requestSort('size')}>
+                Size <ArrowUpDown className="ml-2 h-4 w-4" />
+               </Button>
+            </TableHead>
+            <TableHead><span className="sr-only">Actions</span></TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {sortedItems.map(item => (
+            <TableRow key={item.id} onDoubleClick={() => item.type === 'folder' && handleNavigate(item.id)} className="cursor-pointer">
+              <TableCell className="font-medium">
+                <div className='flex items-center gap-3'>
+                {item.type === 'folder' ? <Folder className="h-5 w-5 text-primary" /> : getFileIcon(item.name, "h-5 w-5")}
+                <span>{item.name}</span>
+                </div>
+              </TableCell>
+              <TableCell>{item.modifiedAt ? new Date(item.modifiedAt).toLocaleDateString() : '—'}</TableCell>
+              <TableCell>{item.size || '—'}</TableCell>
+              <TableCell className="text-right">
+                 <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                        <Button variant="ghost" size="icon">
+                            <MoreVertical className="h-4 w-4" />
+                        </Button>
+                    </DropdownMenuTrigger>
+                    <ItemMenuContent item={item} />
+                 </DropdownMenu>
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </Card>
+  )
+
 
   return (
     <div className="container mx-auto px-4 py-6 sm:px-6 lg:px-8">
@@ -392,7 +533,7 @@ export function FileExplorer() {
         </div>
       </header>
 
-      <div className="mt-6">
+      <div className="mt-6 flex justify-between items-center">
         <Breadcrumb>
           <BreadcrumbList>
             <BreadcrumbItem>
@@ -423,15 +564,19 @@ export function FileExplorer() {
             ))}
           </BreadcrumbList>
         </Breadcrumb>
+        <div className="flex items-center gap-1 rounded-md border p-1">
+          <Button variant={view === 'list' ? 'secondary' : 'ghost'} size="icon" onClick={() => setView('list')}>
+            <List className="h-4 w-4" />
+          </Button>
+          <Button variant={view === 'grid' ? 'secondary' : 'ghost'} size="icon" onClick={() => setView('grid')}>
+            <LayoutGrid className="h-4 w-4" />
+          </Button>
+        </div>
       </div>
 
       <div className="mt-6">
         {currentItems.length > 0 ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-4">
-            {currentItems.map(item => (
-              <FileSystemGridItem key={item.id} item={item} />
-            ))}
-          </div>
+          view === 'grid' ? <GridView /> : <ListView />
         ) : (
           <div className="text-center py-16 text-muted-foreground">
             <p>This folder is empty.</p>
