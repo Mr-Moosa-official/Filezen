@@ -4,7 +4,7 @@ Filezen is a modern, AI-enhanced cloud file management application designed to h
 
 🚀 What Filezen Does
 
-Filezen allows users to:
+Filezen allows  users to:
 
 Upload and  store files securely in the cloud
 
